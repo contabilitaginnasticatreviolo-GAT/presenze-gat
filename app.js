@@ -326,7 +326,7 @@ function scegliMese(i) {
 
   const totale = $('totale-ore');
   totale.innerHTML = '';
-  totale.appendChild(elemento('div', 'etichetta', 'Ore conteggiate – ' + m.titolo));
+  totale.appendChild(elemento('div', 'etichetta', 'Ore del mese – ' + m.titolo));
   totale.appendChild(elemento('div', 'numero', m.totale));
   totale.appendChild(elemento('div', 'etichetta', 'pari a ' + String(m.totaleDecimale.toFixed(2)).replace('.', ',') + ' ore'));
   totale.appendChild(elemento('div', 'etichetta', m.turni.length + (m.turni.length === 1 ? ' turno' : ' turni')));
