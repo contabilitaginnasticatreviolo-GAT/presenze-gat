@@ -329,7 +329,6 @@ function scegliMese(i) {
   totale.appendChild(elemento('div', 'etichetta', 'Ore del mese – ' + m.titolo));
   totale.appendChild(elemento('div', 'numero', m.totale));
   totale.appendChild(elemento('div', 'etichetta', 'pari a ' + String(m.totaleDecimale.toFixed(2)).replace('.', ',') + ' da inserire nell\'excel delle ore mensili'));
-  totale.appendChild(elemento('div', 'etichetta', m.turni.length + (m.turni.length === 1 ? ' turno' : ' turni')));
 
   const avviso = $('avviso-mancanti');
   if (m.mancanti > 0) {
