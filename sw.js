@@ -1,6 +1,6 @@
 // Service worker: tiene in memoria i file dell'app così si apre subito.
 // Le timbrature passano sempre dalla rete (servono il server e l'ora ufficiale).
-const VERSIONE = 'presenze-gat-v1.2';
+const VERSIONE = 'presenze-gat-v1.3';
 const FILE_APP = [
   './', './index.html', './app.js', './style.css', './config.js', './manifest.webmanifest',
   './lib/html5-qrcode.min.js', './icone/icona-192.png', './icone/icona-512.png', './icone/apple-touch-icon.png'

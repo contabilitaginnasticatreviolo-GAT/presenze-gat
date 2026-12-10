@@ -133,15 +133,20 @@ async function caricaStato() {
       return;
     }
     $('saluto').textContent = 'Ciao, ' + nomeProprio(r.nome) + '!';
+    attivitaDisponibili = r.attivita || [];
     mostraStato(r.turnoAperto);
   } catch (e) {
     $('stato').textContent = e.message;
   }
 }
 
+// Attività che la persona può scegliere all'entrata ([{codice, nome}]), ricevute dal server
+let attivitaDisponibili = [];
+
 function mostraStato(turno) {
   if (turno) {
-    $('stato').textContent = 'Sei entrata/o alle ' + turno.entrata + (turno.sede ? ' – ' + turno.sede : '') + '. A fine lezione tocca Uscita.';
+    $('stato').textContent = 'Sei entrata/o alle ' + turno.entrata + (turno.sede ? ' – ' + turno.sede : '')
+      + (turno.attivita && attivitaDisponibili.length > 1 ? ' (' + turno.attivita + ')' : '') + '. A fine lezione tocca Uscita.';
     $('stato').className = 'stato dentro';
   } else {
     $('stato').textContent = 'Nessuna entrata aperta. All\'arrivo in palestra tocca Entrata.';
@@ -168,6 +173,13 @@ function codiceRifiutato(messaggio) {
 // Timbratura
 // ---------------------------------------------------------------------------
 async function timbra(tipo) {
+  // Chi allena più attività sceglie, prima di inquadrare il QR, quella del turno che inizia
+  let attivita = '';
+  if (tipo === 'ENTRATA' && attivitaDisponibili.length > 1) {
+    attivita = await scegliAttivita();
+    if (!attivita) { caricaStato(); return; } // annullato
+  }
+
   $('titolo-scanner').textContent = (tipo === 'ENTRATA' ? 'Entrata' : 'Uscita') + ': inquadra il QR all\'ingresso';
   $('nota-scanner').textContent = 'Tieni il telefono fermo a 20-30 cm dal QR.';
   $('nota-gps').textContent = 'Posizione: in lettura…';
@@ -193,13 +205,28 @@ async function timbra(tipo) {
 
   attesa('Registro la timbratura…');
   try {
-    const r = await chiamaServer('timbra', { tipo: tipo, qr: qr, lat: pos.lat, lon: pos.lon, precisione: pos.precisione });
+    const r = await chiamaServer('timbra', { tipo: tipo, attivita: attivita, qr: qr, lat: pos.lat, lon: pos.lon, precisione: pos.precisione });
     if (r.codiceNonValido) return codiceRifiutato(r.messaggio);
     esito(r.ok, r.messaggio);
     if (navigator.vibrate) navigator.vibrate(r.ok ? 80 : [80, 60, 80]);
   } catch (e) {
     esito(false, e.message + ' La timbratura NON è stata registrata.');
   }
+}
+
+/** Mostra un pulsante per ogni attività e restituisce il codice scelto ('' se annullato). */
+function scegliAttivita() {
+  return new Promise((risolvi) => {
+    const box = $('scelte-attivita');
+    box.innerHTML = '';
+    attivitaDisponibili.forEach((a) => {
+      const b = elemento('button', 'scelta-attivita', a.nome);
+      b.addEventListener('click', () => risolvi(a.codice));
+      box.appendChild(b);
+    });
+    $('btn-annulla-attivita').onclick = () => risolvi('');
+    mostra('sch-attivita');
+  });
 }
 
 /**
@@ -328,7 +355,23 @@ function scegliMese(i) {
   totale.innerHTML = '';
   totale.appendChild(elemento('div', 'etichetta', 'Ore del mese – ' + m.titolo));
   totale.appendChild(elemento('div', 'numero', m.totale));
-  totale.appendChild(elemento('div', 'etichetta', 'pari a ' + String(m.totaleDecimale.toFixed(2)).replace('.', ',') + ' da inserire nell\'excel delle ore mensili'));
+  const perAttivita = m.perAttivita || [];
+  const dividere = attivitaDisponibili.length > 1 || perAttivita.length > 1
+    || perAttivita.some((a) => a.nome === 'Da assegnare');
+  if (!dividere || !perAttivita.length) {
+    totale.appendChild(elemento('div', 'etichetta', fraseExcel(m.totaleDecimale)));
+  } else {
+    // Più attività: ogni attività ha il suo numero da riportare nella sua colonna dell'Excel
+    perAttivita.forEach((a) => {
+      const riga = elemento('div', 'riga-attivita');
+      riga.appendChild(elemento('div', 'nome-attivita', a.nome));
+      riga.appendChild(elemento('div', 'numero-attivita', a.totale));
+      riga.appendChild(elemento('div', 'etichetta', a.nome === 'Da assegnare'
+        ? 'turni senza attività: la segreteria la indicherà a breve'
+        : fraseExcel(a.totaleDecimale)));
+      totale.appendChild(riga);
+    });
+  }
 
   const avviso = $('avviso-mancanti');
   if (m.mancanti > 0) {
@@ -351,11 +394,15 @@ function scegliMese(i) {
     const sinistra = document.createElement('div');
     sinistra.appendChild(elemento('div', 'quando', t.giorno));
     sinistra.appendChild(elemento('div', 'dettaglio',
-      t.sede + ' · ' + t.entrata + (t.uscita ? '–' + t.uscita : '') + (t.manuale ? ' · inserito dalla segreteria' : '')));
+      t.sede + (attivitaDisponibili.length > 1 && t.attivita ? ' · ' + t.attivita : '') + ' · ' + t.entrata + (t.uscita ? '–' + t.uscita : '') + (t.manuale ? ' · inserito dalla segreteria' : '')));
     li.appendChild(sinistra);
     li.appendChild(t.mancante ? elemento('div', 'mancante', 'Uscita mancante') : elemento('div', 'durata', t.ore));
     lista.appendChild(li);
   });
+}
+
+function fraseExcel(oreDecimali) {
+  return 'pari a ' + Number(oreDecimali).toFixed(2).replace('.', ',') + ' da inserire nell\'excel delle ore mensili';
 }
 
 // ---------------------------------------------------------------------------
