@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Stampa QR presenze – GAT</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #1F2328; margin: 0; }
+    .comandi { max-width: 640px; margin: 24px auto; padding: 0 18px; display: grid; gap: 10px; }
+    .comandi h1 { font-size: 22px; margin: 0 0 6px; }
+    label { font-weight: 600; font-size: 14px; }
+    input { font: inherit; padding: 10px; border: 1px solid #C9CED4; border-radius: 8px; width: 100%; box-sizing: border-box; }
+    button { font: inherit; padding: 12px; border: 0; border-radius: 8px; background: #2FA4E7; color: #fff; font-weight: 600; cursor: pointer; }
+    .errore { color: #D23C3C; font-weight: 600; }
+    .foglio { width: 190mm; margin: 10mm auto; text-align: center; border: 3px solid #F28C28; border-radius: 12mm; padding: 12mm 10mm; box-sizing: border-box; }
+    .foglio .societa { font-size: 16pt; color: #C96A0F; font-weight: 700; }
+    .foglio .titolo { font-size: 34pt; font-weight: 800; margin: 6mm 0 2mm; }
+    .foglio .sede { font-size: 22pt; margin-bottom: 8mm; }
+    #qr svg { width: 120mm; height: 120mm; }
+    .foglio .istruzioni { font-size: 15pt; margin-top: 8mm; line-height: 1.4; }
+    .foglio .codice { font-size: 9pt; color: #8A929B; margin-top: 6mm; }
+    @media print {
+      .comandi { display: none; }
+      .foglio { margin: 0 auto; }
+      @page { size: A4; margin: 10mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="comandi">
+    <h1>Stampa il QR di una sede</h1>
+    <label for="nome">Nome della sede (come vuoi vederlo sul cartello)</label>
+    <input id="nome" placeholder="Palestra di Curnasco">
+    <label for="contenuto">Contenuto del QR: copialo dalla colonna contenuto_qr del foglio Sedi</label>
+    <input id="contenuto" placeholder="GATPRESENZE:CURNASCO:K7M2Q9XA">
+    <p class="errore" id="errore" hidden></p>
+    <button id="crea">Crea il cartello</button>
+    <button id="stampa" hidden>Stampa</button>
+  </div>
+
+  <div class="foglio" id="foglio" hidden>
+    <div class="societa">Ginnastica Artistica Treviolo</div>
+    <div class="titolo">Presenze staff</div>
+    <div class="sede" id="sede-stampa"></div>
+    <div id="qr"></div>
+    <div class="istruzioni">Apri l'app <strong>Presenze GAT</strong>,<br>tocca <strong>Entrata</strong> o <strong>Uscita</strong> e inquadra questo codice.</div>
+    <div class="codice" id="codice-stampa"></div>
+  </div>
+
+  <script src="lib/qrcode.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    $('crea').addEventListener('click', () => {
+      const nome = $('nome').value.trim();
+      const contenuto = $('contenuto').value.trim();
+      $('errore').hidden = true;
+      if (!/^GATPRESENZE:[A-Z0-9_-]+:[A-Z0-9]+$/.test(contenuto)) {
+        $('errore').textContent = 'Il contenuto non è nel formato giusto: deve iniziare con GATPRESENZE: ed essere copiato dalla colonna contenuto_qr.';
+        $('errore').hidden = false;
+        return;
+      }
+      const qr = qrcode(0, 'M');
+      qr.addData(contenuto);
+      qr.make();
+      $('qr').innerHTML = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+      $('sede-stampa').textContent = nome || contenuto.split(':')[1];
+      $('codice-stampa').textContent = 'Sede ' + contenuto.split(':')[1] + ' – stampato il ' + new Date().toLocaleDateString('it-IT');
+      $('foglio').hidden = false;
+      $('stampa').hidden = false;
+    });
+    $('stampa').addEventListener('click', () => window.print());
+  </script>
+</body>
+</html>

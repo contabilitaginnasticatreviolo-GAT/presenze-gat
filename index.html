@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#F28C28">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Presenze GAT">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Presenze GAT</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icone/apple-touch-icon.png">
+  <link rel="icon" href="icone/icona-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="testata">
+    <img src="icone/icona-192.png" alt="" class="logo">
+    <div>
+      <div class="titolo">Presenze GAT</div>
+      <div class="sottotitolo">Ginnastica Artistica Treviolo</div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Installazione su iPhone: il codice va reinserito nell'app aggiunta alla Home -->
+    <section id="sch-installa" class="schermata" hidden>
+      <h1>Installa l'app sul telefono</h1>
+      <ol class="passi">
+        <li>Tocca il pulsante <strong>Condividi</strong> di Safari (il quadrato con la freccia verso l'alto).</li>
+        <li>Scegli <strong>Aggiungi alla schermata Home</strong> e conferma con <strong>Aggiungi</strong>.</li>
+        <li>Apri <strong>Presenze GAT</strong> dalla schermata Home e inserisci questo codice:</li>
+      </ol>
+      <div class="codice-grande" id="codice-da-copiare"></div>
+      <button class="secondario" id="btn-usa-safari">Continua senza installare</button>
+    </section>
+
+    <!-- Attivazione: inserimento del codice personale -->
+    <section id="sch-attiva" class="schermata" hidden>
+      <h1>Attiva l'app</h1>
+      <p>Inserisci il codice personale di 8 caratteri ricevuto dalla società.</p>
+      <input id="campo-codice" class="campo-codice" maxlength="8" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ES. K7M2Q9XA">
+      <button class="primario" id="btn-attiva">Attiva</button>
+      <p class="errore" id="errore-attiva" hidden></p>
+    </section>
+
+    <!-- Informativa breve, mostrata alla prima attivazione -->
+    <section id="sch-informativa" class="schermata" hidden>
+      <h1>Come vengono usati i tuoi dati</h1>
+      <ul class="informativa">
+        <li>L'app serve solo a calcolare le ore lavorate per i compensi.</li>
+        <li>La posizione del telefono viene letta <strong>una sola volta</strong>, quando tocchi Entrata o Uscita, per verificare che tu sia all'ingresso della palestra. Non viene mai rilevata in altri momenti.</li>
+        <li>Le coordinate non vengono conservate: si salvano solo la distanza dall'ingresso e l'esito del controllo.</li>
+        <li>La fotocamera si accende solo per leggere il QR code.</li>
+        <li>L'app non accede a contatti, foto o altri dati del telefono.</li>
+        <li>L'informativa completa è stata consegnata dalla società. Per domande: <span id="email-contatto"></span>.</li>
+      </ul>
+      <button class="primario" id="btn-informativa">Ho letto, continua</button>
+    </section>
+
+    <!-- Schermata principale -->
+    <section id="sch-principale" class="schermata" hidden>
+      <p class="saluto" id="saluto">Ciao!</p>
+      <div class="stato" id="stato">Caricamento…</div>
+      <button class="grande entrata" id="btn-entrata">Entrata</button>
+      <button class="grande uscita" id="btn-uscita">Uscita</button>
+      <button class="link" id="btn-aggiorna">Aggiorna</button>
+    </section>
+
+    <!-- Lettura del QR -->
+    <section id="sch-scanner" class="schermata" hidden>
+      <h1 id="titolo-scanner">Inquadra il QR all'ingresso</h1>
+      <div id="lettore"></div>
+      <p class="nota" id="nota-scanner">Tieni il telefono fermo a 20-30 cm dal QR.</p>
+      <p class="nota" id="nota-gps">Posizione: in lettura…</p>
+      <button class="secondario" id="btn-annulla">Annulla</button>
+    </section>
+
+    <!-- Attesa -->
+    <section id="sch-attesa" class="schermata" hidden>
+      <div class="rotella"></div>
+      <p id="testo-attesa">Un momento…</p>
+    </section>
+
+    <!-- Esito -->
+    <section id="sch-esito" class="schermata" hidden>
+      <div class="esito" id="box-esito">
+        <div class="icona-esito" id="icona-esito"></div>
+        <p id="testo-esito"></p>
+      </div>
+      <button class="primario" id="btn-ok">OK</button>
+    </section>
+  </main>
+
+  <footer class="piede" id="piede"></footer>
+
+  <script src="config.js"></script>
+  <script src="lib/html5-qrcode.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
