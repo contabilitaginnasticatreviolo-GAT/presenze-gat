@@ -65,7 +65,22 @@
       <div class="stato" id="stato">Caricamento…</div>
       <button class="grande entrata" id="btn-entrata">Entrata</button>
       <button class="grande uscita" id="btn-uscita">Uscita</button>
+      <button class="secondario" id="btn-mie-ore">Le mie ore</button>
       <button class="link" id="btn-aggiorna">Aggiorna</button>
+    </section>
+
+    <!-- Le mie ore: mese in corso e mese precedente -->
+    <section id="sch-ore" class="schermata" hidden>
+      <h1>Le mie ore</h1>
+      <div class="schede">
+        <button class="scheda attiva" id="btn-mese-0">Mese in corso</button>
+        <button class="scheda" id="btn-mese-1">Mese precedente</button>
+      </div>
+      <div class="totale" id="totale-ore"></div>
+      <p class="errore" id="avviso-mancanti" hidden></p>
+      <ul class="elenco-turni" id="elenco-turni"></ul>
+      <p class="nota">Ogni turno è arrotondato al quarto d'ora più vicino. Le correzioni della segreteria compaiono qui appena inserite.</p>
+      <button class="secondario" id="btn-indietro">Indietro</button>
     </section>
 
     <!-- Lettura del QR -->

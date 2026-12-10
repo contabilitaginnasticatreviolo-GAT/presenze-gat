@@ -291,6 +291,75 @@ function leggiQr() {
 }
 
 // ---------------------------------------------------------------------------
+// Le mie ore: turni e totale del mese in corso e del mese precedente
+// ---------------------------------------------------------------------------
+let datiOre = null;
+
+async function mostraOre() {
+  attesa('Carico le tue ore…');
+  try {
+    const r = await chiamaServer('ore');
+    if (r.codiceNonValido) return codiceRifiutato(r.messaggio);
+    if (!r.ok) { esito(false, r.messaggio); return; }
+    datiOre = r.mesi;
+    mostra('sch-ore');
+    scegliMese(0);
+  } catch (e) {
+    esito(false, e.message);
+  }
+}
+
+// Scrive un testo dentro un elemento nuovo (mai HTML, per sicurezza)
+function elemento(tag, classe, testo) {
+  const el = document.createElement(tag);
+  if (classe) el.className = classe;
+  if (testo !== undefined) el.textContent = testo;
+  return el;
+}
+
+function scegliMese(i) {
+  const m = datiOre[i];
+  $('btn-mese-0').classList.toggle('attiva', i === 0);
+  $('btn-mese-1').classList.toggle('attiva', i === 1);
+  $('btn-mese-0').textContent = 'Mese in corso';
+  $('btn-mese-1').textContent = datiOre[1].titolo.replace(/^\w/, (c) => c.toUpperCase());
+
+  const totale = $('totale-ore');
+  totale.innerHTML = '';
+  totale.appendChild(elemento('div', 'etichetta', 'Ore conteggiate – ' + m.titolo));
+  totale.appendChild(elemento('div', 'numero', m.totale));
+  totale.appendChild(elemento('div', 'etichetta', 'pari a ' + String(m.totaleDecimale.toFixed(2)).replace('.', ',') + ' ore'));
+  totale.appendChild(elemento('div', 'etichetta', m.turni.length + (m.turni.length === 1 ? ' turno' : ' turni')));
+
+  const avviso = $('avviso-mancanti');
+  if (m.mancanti > 0) {
+    avviso.textContent = m.mancanti === 1
+      ? '1 turno senza uscita: non è conteggiato. Avvisa la segreteria per completarlo.'
+      : m.mancanti + ' turni senza uscita: non sono conteggiati. Avvisa la segreteria per completarli.';
+    avviso.hidden = false;
+  } else {
+    avviso.hidden = true;
+  }
+
+  const lista = $('elenco-turni');
+  lista.innerHTML = '';
+  if (!m.turni.length) {
+    lista.appendChild(elemento('li', 'vuoto', 'Nessun turno registrato in questo mese.'));
+    return;
+  }
+  m.turni.forEach((t) => {
+    const li = document.createElement('li');
+    const sinistra = document.createElement('div');
+    sinistra.appendChild(elemento('div', 'quando', t.giorno));
+    sinistra.appendChild(elemento('div', 'dettaglio',
+      t.sede + ' · ' + t.entrata + (t.uscita ? '–' + t.uscita : '') + (t.manuale ? ' · inserito dalla segreteria' : '')));
+    li.appendChild(sinistra);
+    li.appendChild(t.mancante ? elemento('div', 'mancante', 'Uscita mancante') : elemento('div', 'durata', t.ore));
+    lista.appendChild(li);
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Pulsanti
 // ---------------------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', () => {
@@ -301,6 +370,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('btn-entrata').addEventListener('click', () => timbra('ENTRATA'));
   $('btn-uscita').addEventListener('click', () => timbra('USCITA'));
   $('btn-aggiorna').addEventListener('click', caricaStato);
+  $('btn-mie-ore').addEventListener('click', mostraOre);
+  $('btn-mese-0').addEventListener('click', () => scegliMese(0));
+  $('btn-mese-1').addEventListener('click', () => scegliMese(1));
+  $('btn-indietro').addEventListener('click', caricaStato);
   $('btn-annulla').addEventListener('click', () => { if (annullaScansione) annullaScansione(); });
   $('btn-ok').addEventListener('click', caricaStato);
 
