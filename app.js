@@ -134,7 +134,7 @@ async function caricaStato() {
     }
     $('saluto').textContent = 'Ciao, ' + nomeProprio(r.nome) + '!';
     attivitaDisponibili = r.attivita || [];
-    mostraStato(r.turnoAperto);
+    mostraStato(r.presenzaAperta);
   } catch (e) {
     $('stato').textContent = e.message;
   }
@@ -143,10 +143,10 @@ async function caricaStato() {
 // Attività che la persona può scegliere all'entrata ([{codice, nome}]), ricevute dal server
 let attivitaDisponibili = [];
 
-function mostraStato(turno) {
-  if (turno) {
-    $('stato').textContent = 'Sei entrata/o alle ' + turno.entrata + (turno.sede ? ' – ' + turno.sede : '')
-      + (turno.attivita && attivitaDisponibili.length > 1 ? ' (' + turno.attivita + ')' : '') + '. A fine lezione tocca Uscita.';
+function mostraStato(presenza) {
+  if (presenza) {
+    $('stato').textContent = 'Sei entrata/o alle ' + presenza.entrata + (presenza.sede ? ' – ' + presenza.sede : '')
+      + (presenza.attivita && attivitaDisponibili.length > 1 ? ' (' + presenza.attivita + ')' : '') + '. A fine lezione tocca Uscita.';
     $('stato').className = 'stato dentro';
   } else {
     $('stato').textContent = 'Nessuna entrata aperta. All\'arrivo in palestra tocca Entrata.';
@@ -173,7 +173,7 @@ function codiceRifiutato(messaggio) {
 // Timbratura
 // ---------------------------------------------------------------------------
 async function timbra(tipo) {
-  // Chi allena più attività sceglie, prima di inquadrare il QR, quella del turno che inizia
+  // Chi allena più attività sceglie, prima di inquadrare il QR, quella che sta per allenare
   let attivita = '';
   if (tipo === 'ENTRATA' && attivitaDisponibili.length > 1) {
     attivita = await scegliAttivita();
@@ -318,7 +318,7 @@ function leggiQr() {
 }
 
 // ---------------------------------------------------------------------------
-// Le mie ore: turni e totale del mese in corso e del mese precedente
+// Le mie ore: presenze e totale del mese in corso e del mese precedente
 // ---------------------------------------------------------------------------
 let datiOre = null;
 
@@ -367,7 +367,7 @@ function scegliMese(i) {
       riga.appendChild(elemento('div', 'nome-attivita', a.nome));
       riga.appendChild(elemento('div', 'numero-attivita', a.totale));
       riga.appendChild(elemento('div', 'etichetta', a.nome === 'Da assegnare'
-        ? 'turni senza attività: la segreteria la indicherà a breve'
+        ? 'presenze senza attività: la segreteria la indicherà a breve'
         : fraseExcel(a.totaleDecimale)));
       totale.appendChild(riga);
     });
@@ -376,20 +376,20 @@ function scegliMese(i) {
   const avviso = $('avviso-mancanti');
   if (m.mancanti > 0) {
     avviso.textContent = m.mancanti === 1
-      ? '1 turno senza uscita: non è conteggiato. Avvisa la segreteria per completarlo.'
-      : m.mancanti + ' turni senza uscita: non sono conteggiati. Avvisa la segreteria per completarli.';
+      ? '1 presenza senza uscita: non è conteggiata. Avvisa la segreteria per completarla.'
+      : m.mancanti + ' presenze senza uscita: non sono conteggiate. Avvisa la segreteria per completarle.';
     avviso.hidden = false;
   } else {
     avviso.hidden = true;
   }
 
-  const lista = $('elenco-turni');
+  const lista = $('elenco-presenze');
   lista.innerHTML = '';
-  if (!m.turni.length) {
-    lista.appendChild(elemento('li', 'vuoto', 'Nessun turno registrato in questo mese.'));
+  if (!m.presenze.length) {
+    lista.appendChild(elemento('li', 'vuoto', 'Nessuna presenza registrata in questo mese.'));
     return;
   }
-  m.turni.forEach((t) => {
+  m.presenze.forEach((t) => {
     const li = document.createElement('li');
     const sinistra = document.createElement('div');
     sinistra.appendChild(elemento('div', 'quando', t.giorno));

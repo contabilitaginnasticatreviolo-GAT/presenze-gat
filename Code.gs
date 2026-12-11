@@ -1,21 +1,24 @@
 /**
- * PRESENZE GAT v1.3 – server (Google Apps Script)
+ * PRESENZE GAT v1.4 – server (Google Apps Script)
  * Ginnastica Artistica Treviolo SSD a r.l.
  *
  * Questo script vive dentro il Foglio Google "Presenze GAT".
  * - Riceve dalla web app le timbrature di entrata e uscita.
  * - Controlla il QR code della sede e la distanza del telefono dall'ingresso.
  * - Registra l'ora ufficiale (quella del server, non del telefono).
- * - Abbina entrata e uscita in un turno e ne calcola la durata.
+ * - Abbina entrata e uscita in una presenza e ne calcola la durata.
  * - Prepara il riepilogo mensile delle ore e lo invia in Excel.
  *
- * Schede del Foglio:
+ * Schede del Foglio "Presenze GAT" (solo contabilità, da non condividere):
  *   Collaboratori  – chi può timbrare e il suo codice di attivazione
  *   Sedi           – palestre, coordinate dell'ingresso, raggio ammesso, QR
  *   Timbrature     – registro di ogni tentativo, anche rifiutato
- *   Turni          – entrata + uscita abbinate, con la durata
  *   Impostazioni   – parametri modificabili senza toccare il codice
  *   Attivita       – attività allenate (Artistica, Acrobatica, Fitness…): una riga per attività
+ *
+ * File separato "Registro Presenze" (condiviso con la segreteria):
+ *   Entrate e uscite – una riga per presenza: entrata + uscita abbinate, con la durata.
+ *                      È l'unico posto in cui la segreteria corregge e aggiunge le presenze.
  */
 
 // ---------------------------------------------------------------------------
@@ -25,7 +28,9 @@
 const FOGLIO_COLLABORATORI = 'Collaboratori';
 const FOGLIO_SEDI = 'Sedi';
 const FOGLIO_TIMBRATURE = 'Timbrature';
-const FOGLIO_TURNI = 'Turni';
+const FOGLIO_PRESENZE = 'Entrate e uscite';     // scheda del file Registro Presenze
+const NOME_FILE_REGISTRO = 'Registro Presenze';
+const FOGLIO_VECCHIO_V13 = 'Turni';              // nome usato fino alla v1.3, serve solo a spostarne i dati
 const FOGLIO_IMPOSTAZIONI = 'Impostazioni';
 const FOGLIO_ATTIVITA = 'Attivita';
 
@@ -33,7 +38,7 @@ const INTESTAZIONI = {
   Collaboratori: ['id_collaboratore', 'cognome_nome', 'codice_attivazione', 'attivo', 'link_attivazione', 'attivita'],
   Sedi: ['codice_sede', 'nome_sede', 'lat', 'lon', 'raggio_m', 'distanza_max_m', 'segreto_qr', 'contenuto_qr'],
   Timbrature: ['data_ora', 'id_collaboratore', 'cognome_nome', 'codice_sede', 'tipo', 'distanza_m', 'precisione_m', 'esito', 'manuale', 'nota', 'attivita'],
-  Turni: ['id_collaboratore', 'cognome_nome', 'codice_sede', 'entrata', 'uscita', 'durata_ore', 'stato', 'manuale', 'nota', 'ore_conteggiate', 'attivita'],
+  'Entrate e uscite': ['id_collaboratore', 'cognome_nome', 'codice_sede', 'entrata', 'uscita', 'durata_ore', 'stato', 'manuale', 'nota', 'ore_conteggiate', 'attivita'],
   Impostazioni: ['chiave', 'valore', 'descrizione'],
   Attivita: ['codice_attivita', 'nome_attivita', 'attiva']
 };
@@ -48,7 +53,8 @@ const ATTIVITA_INIZIALI = [
 const IMPOSTAZIONI_INIZIALI = [
   ['url_webapp', '', 'Indirizzo della web app su GitHub Pages, es. https://nomeutente.github.io/presenze-gat/'],
   ['email_riepilogo', 'contabilita.ginnasticatreviolo@gmail.com', 'Caselle che ricevono l\'Excel mensile, separate da virgola (contabilità e segreteria)'],
-  ['ore_max_turno', 12, 'Dopo quante ore un\'entrata senza uscita viene chiusa come USCITA MANCANTE'],
+  ['ore_max_presenza', 12, 'Dopo quante ore un\'entrata senza uscita viene chiusa come USCITA MANCANTE'],
+  ['id_registro_presenze', '', 'Identificativo del file Registro Presenze: lo compila lo script, non modificarlo'],
   ['raggio_default_m', 100, 'Raggio ammesso proposto per una nuova sede, in metri'],
   ['distanza_max_default_m', 100, 'Distanza massima assoluta proposta per una nuova sede, in metri']
 ];
@@ -74,26 +80,28 @@ function onOpen() {
     .addSeparator()
     .addItem('Riepilogo di un mese…', 'riepilogoMeseDaMenu')
     .addItem('Invia per email il riepilogo di un mese…', 'inviaRiepilogoDaMenu')
-    .addItem('Chiudi le entrate rimaste aperte troppo a lungo', 'chiudiTurniScaduti')
+    .addItem('Chiudi le entrate rimaste aperte troppo a lungo', 'chiudiEntrateScadute')
+    .addItem('Aggiorna gli elenchi del Registro Presenze', 'aggiornaElenchiRegistro')
     .addSeparator()
     .addItem('Attiva l\'invio automatico a fine mese', 'attivaInvioAutomatico')
-    .addItem('Proteggi i fogli (segreteria solo su Turni)', 'proteggiFogli')
+    .addItem('Proteggi i fogli tecnici', 'proteggiFogli')
     .addToUi();
 }
 
 // ---------------------------------------------------------------------------
-// Ruoli: contabilità (gestione tecnica) e segreteria (correzione dei turni)
+// Ruoli: contabilità (gestione tecnica) e segreteria (correzione delle presenze)
 // ---------------------------------------------------------------------------
 
 /**
- * Protegge Collaboratori, Sedi, Timbrature e Impostazioni: solo il proprietario del Foglio
- * (la contabilità) può modificarli. La segreteria, condivisa come editor, può modificare solo Turni.
+ * Protegge Collaboratori, Sedi, Timbrature, Impostazioni e Attivita: solo il proprietario del Foglio
+ * (la contabilità) può modificarli. Il Foglio "Presenze GAT" non va condiviso con la segreteria,
+ * che lavora solo nel file separato Registro Presenze.
  * Il registro Timbrature resta così una traccia non modificabile di ciò che è arrivato dai telefoni.
  */
 function proteggiFogli() {
   const ss = SpreadsheetApp.getActive();
   const io = Session.getEffectiveUser();
-  [FOGLIO_COLLABORATORI, FOGLIO_SEDI, FOGLIO_TIMBRATURE, FOGLIO_IMPOSTAZIONI].forEach(function (nome) {
+  [FOGLIO_COLLABORATORI, FOGLIO_SEDI, FOGLIO_TIMBRATURE, FOGLIO_IMPOSTAZIONI, FOGLIO_ATTIVITA].forEach(function (nome) {
     const foglio = ss.getSheetByName(nome);
     if (!foglio) return;
     foglio.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (p) { p.remove(); });
@@ -102,22 +110,23 @@ function proteggiFogli() {
     protezione.removeEditors(protezione.getEditors().filter(function (u) { return u.getEmail() !== io.getEmail(); }));
     if (protezione.canDomainEdit()) protezione.setDomainEdit(false);
   });
-  SpreadsheetApp.getUi().alert('Protezione attiva: la segreteria può modificare solo il foglio Turni.');
+  SpreadsheetApp.getUi().alert('Protezione attiva sui fogli tecnici. La segreteria lavora solo nel file Registro Presenze.');
 }
 
 /**
- * Correzioni della segreteria nel foglio Turni (si attiva da solo a ogni modifica fatta a mano).
+ * Correzioni della segreteria nella scheda "Entrate e uscite" del file Registro Presenze.
+ * Si attiva da sola a ogni modifica fatta a mano (attivatore installato da configuraFogli).
  *  - Scelto il cognome e nome, compila l'identificativo (e viceversa).
  *  - Modificate entrata o uscita: segna la riga come inserita a mano (manuale = SÌ),
  *    ricalcola la durata e, se ci sono entrambe, mette lo stato CHIUSO.
  *  - Uscita uguale o precedente all'entrata: durata vuota e nota di avviso.
  * Le scritture fatte dallo script per le timbrature dal telefono non attivano questa funzione.
  */
-function onEdit(e) {
+function quandoModificato(e) {
   if (!e || !e.range) return;
   const foglio = e.range.getSheet();
-  if (foglio.getName() !== FOGLIO_TURNI) return;
-  const intestazioni = INTESTAZIONI.Turni;
+  if (foglio.getName() !== FOGLIO_PRESENZE) return;
+  const intestazioni = INTESTAZIONI[FOGLIO_PRESENZE];
   const col = function (campo) { return intestazioni.indexOf(campo) + 1; };
   const primaRiga = Math.max(e.range.getRow(), 2);
   const ultimaRiga = e.range.getLastRow();
@@ -214,13 +223,13 @@ function azioneStato_(richiesta) {
   if (!collaboratore) {
     return { ok: false, codiceNonValido: true, messaggio: 'Codice di attivazione non valido o disattivato.' };
   }
-  chiudiTurniScadutiPer_(collaboratore.id_collaboratore);
-  const aperto = trovaTurnoAperto_(collaboratore.id_collaboratore);
+  chiudiEntrateScadutePer_(collaboratore.id_collaboratore);
+  const aperto = trovaPresenzaAperta_(collaboratore.id_collaboratore);
   return {
     ok: true,
     nome: collaboratore.cognome_nome,
     attivita: attivitaDi_(collaboratore),
-    turnoAperto: aperto ? descriviTurno_(aperto) : null
+    presenzaAperta: aperto ? descriviPresenza_(aperto) : null
   };
 }
 
@@ -230,7 +239,7 @@ function azioneStato_(richiesta) {
  *  1. riconosce il collaboratore dal codice di attivazione;
  *  2. riconosce la sede dal QR (codice sede + codice segreto);
  *  3. controlla la distanza del telefono dall'ingresso;
- *  4. ENTRATA: controlla l'attività scelta e apre un turno; USCITA: chiude il turno aperto e ne calcola la durata;
+ *  4. ENTRATA: controlla l'attività scelta e apre una presenza; USCITA: chiude la presenza aperta e ne calcola la durata;
  *  5. scrive la riga nel registro Timbrature, anche quando la timbratura è rifiutata.
  */
 function azioneTimbra_(richiesta) {
@@ -280,9 +289,9 @@ function azioneTimbra_(richiesta) {
         ' (precisione del GPS: ' + Math.round(precisione) + ' m). Avvicinati all\'ingresso, aspetta qualche secondo e riprova.');
     }
 
-    // 4. Turno
-    chiudiTurniScadutiPer_(collaboratore.id_collaboratore);
-    const aperto = trovaTurnoAperto_(collaboratore.id_collaboratore);
+    // 4. Presenza
+    chiudiEntrateScadutePer_(collaboratore.id_collaboratore);
+    const aperto = trovaPresenzaAperta_(collaboratore.id_collaboratore);
     const ora = formattaOra_(adesso);
 
     if (tipo === 'ENTRATA') {
@@ -299,7 +308,7 @@ function azioneTimbra_(richiesta) {
         return rifiuta_(riga, 'ATTIVITÀ NON SCELTA', 'Scegli l\'attività che stai per allenare e riprova.');
       }
       riga.attivita = scelta.codice;
-      aggiungiRiga_(FOGLIO_TURNI, {
+      aggiungiRiga_(FOGLIO_PRESENZE, {
         id_collaboratore: collaboratore.id_collaboratore,
         cognome_nome: collaboratore.cognome_nome,
         codice_sede: sede.codice_sede,
@@ -310,7 +319,7 @@ function azioneTimbra_(richiesta) {
       return {
         ok: true, tipo: 'ENTRATA',
         messaggio: 'Entrata registrata alle ' + ora + ' – ' + sede.nome_sede + ' (' + scelta.nome + ')',
-        turnoAperto: { sede: sede.nome_sede, entrata: ora, attivita: scelta.nome }
+        presenzaAperta: { sede: sede.nome_sede, entrata: ora, attivita: scelta.nome }
       };
     }
 
@@ -322,13 +331,13 @@ function azioneTimbra_(richiesta) {
     riga.attivita = aperto.attivita || '';
     const durataOre = arrotonda2_((adesso.getTime() - aperto.entrata.getTime()) / 3600000);
     const oreConteggiate = arrotondaQuarto_(durataOre);
-    aggiornaRiga_(FOGLIO_TURNI, aperto._riga, { uscita: adesso, durata_ore: durataOre, ore_conteggiate: oreConteggiate, stato: STATO_CHIUSO });
+    aggiornaRiga_(FOGLIO_PRESENZE, aperto._riga, { uscita: adesso, durata_ore: durataOre, ore_conteggiate: oreConteggiate, stato: STATO_CHIUSO });
     riga.esito = 'OK';
     aggiungiRiga_(FOGLIO_TIMBRATURE, riga);
     return {
       ok: true, tipo: 'USCITA',
       messaggio: 'Uscita registrata alle ' + ora + ' – ' + sede.nome_sede + '.',
-      turnoAperto: null
+      presenzaAperta: null
     };
   } finally {
     blocco.releaseLock();
@@ -336,32 +345,32 @@ function azioneTimbra_(richiesta) {
 }
 
 /**
- * Azione "ore" (pagina "Le mie ore" dell'app): i turni e il totale delle ore conteggiate
- * del collaboratore nel mese in corso e nel mese precedente. Ognuno vede solo i propri turni.
+ * Azione "ore" (pagina "Le mie ore" dell'app): le presenze e il totale delle ore conteggiate
+ * del collaboratore nel mese in corso e nel mese precedente. Ognuno vede solo le proprie presenze.
  */
 function azioneOre_(richiesta) {
   const collaboratore = trovaCollaboratore_(richiesta.codice);
   if (!collaboratore) {
     return { ok: false, codiceNonValido: true, messaggio: 'Codice di attivazione non valido o disattivato.' };
   }
-  chiudiTurniScadutiPer_(collaboratore.id_collaboratore);
+  chiudiEntrateScadutePer_(collaboratore.id_collaboratore);
   const oggi = new Date();
   const anno = Number(Utilities.formatDate(oggi, fuso_(), 'yyyy'));
   const mese = Number(Utilities.formatDate(oggi, fuso_(), 'M'));
   const annoPrec = mese === 1 ? anno - 1 : anno;
   const mesePrec = mese === 1 ? 12 : mese - 1;
-  const turni = leggiFoglio_(FOGLIO_TURNI).filter(function (t) {
+  const presenze = leggiFoglio_(FOGLIO_PRESENZE).filter(function (t) {
     return t.id_collaboratore === collaboratore.id_collaboratore && t.entrata instanceof Date;
   });
   return {
     ok: true,
     nome: collaboratore.cognome_nome,
-    mesi: [oreMese_(turni, anno, mese), oreMese_(turni, annoPrec, mesePrec)]
+    mesi: [oreMese_(presenze, anno, mese), oreMese_(presenze, annoPrec, mesePrec)]
   };
 }
 
-/** Turni di un mese (in base alla data di entrata) con il totale delle ore conteggiate. */
-function oreMese_(turni, anno, mese) {
+/** Presenze di un mese (in base alla data di entrata) con il totale delle ore conteggiate. */
+function oreMese_(presenze, anno, mese) {
   const nomiMesi = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto',
     'settembre', 'ottobre', 'novembre', 'dicembre'];
   const giorni = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
@@ -370,7 +379,7 @@ function oreMese_(turni, anno, mese) {
   let mancanti = 0;
   const elenco = [];
   const perAttivita = {};
-  turni.forEach(function (t) {
+  presenze.forEach(function (t) {
     if (Utilities.formatDate(t.entrata, fuso_(), 'yyyy-MM') !== chiave) return;
     let ore = null;
     if (t.uscita instanceof Date) {
@@ -402,7 +411,7 @@ function oreMese_(turni, anno, mese) {
       return { nome: nomeAttivita_(codice), totale: oreMinuti_(perAttivita[codice]), totaleDecimale: arrotonda2_(perAttivita[codice]) };
     }),
     mancanti: mancanti,
-    turni: elenco
+    presenze: elenco
   };
 }
 
@@ -413,7 +422,7 @@ function rifiuta_(riga, esito, messaggio) {
 }
 
 // ---------------------------------------------------------------------------
-// Regole: distanza, collaboratori, sedi, turni
+// Regole: distanza, collaboratori, sedi, presenze
 // ---------------------------------------------------------------------------
 
 /**
@@ -475,28 +484,28 @@ function nomeSede_(codiceSede) {
   return codiceSede;
 }
 
-function trovaTurnoAperto_(idCollaboratore) {
-  const turni = leggiFoglio_(FOGLIO_TURNI);
-  for (let i = turni.length - 1; i >= 0; i--) {
-    const t = turni[i];
+function trovaPresenzaAperta_(idCollaboratore) {
+  const presenze = leggiFoglio_(FOGLIO_PRESENZE);
+  for (let i = presenze.length - 1; i >= 0; i--) {
+    const t = presenze[i];
     if (t.id_collaboratore === idCollaboratore && t.stato === STATO_APERTO && t.entrata instanceof Date) return t;
   }
   return null;
 }
 
 /**
- * Un'entrata rimasta aperta più a lungo di "ore_max_turno" viene chiusa come USCITA MANCANTE:
+ * Un'entrata rimasta aperta più a lungo di "ore_max_presenza" viene chiusa come USCITA MANCANTE:
  * non conta ore finché la segreteria non inserisce l'orario di uscita.
  */
-function chiudiTurniScadutiPer_(idCollaboratore) {
-  const oreMax = Number(impostazione_('ore_max_turno')) || 12;
+function chiudiEntrateScadutePer_(idCollaboratore) {
+  const oreMax = Number(impostazione_('ore_max_presenza')) || 12;
   const limite = Date.now() - oreMax * 3600000;
-  const turni = leggiFoglio_(FOGLIO_TURNI);
+  const presenze = leggiFoglio_(FOGLIO_PRESENZE);
   let chiusi = 0;
-  turni.forEach(function (t) {
+  presenze.forEach(function (t) {
     if ((idCollaboratore === null || t.id_collaboratore === idCollaboratore) &&
       t.stato === STATO_APERTO && t.entrata instanceof Date && t.entrata.getTime() < limite) {
-      aggiornaRiga_(FOGLIO_TURNI, t._riga, { stato: STATO_USCITA_MANCANTE, nota: 'Chiuso in automatico: uscita non timbrata' });
+      aggiornaRiga_(FOGLIO_PRESENZE, t._riga, { stato: STATO_USCITA_MANCANTE, nota: 'Chiuso in automatico: uscita non timbrata' });
       chiusi++;
     }
   });
@@ -531,7 +540,7 @@ function attivitaDi_(collaboratore) {
   return filtrate.length ? filtrate : tutte;
 }
 
-/** Nome leggibile di un'attività dal suo codice; turno senza attività → "Da assegnare". */
+/** Nome leggibile di un'attività dal suo codice; presenza senza attività → "Da assegnare". */
 function nomeAttivita_(codice) {
   const c = String(codice || '').trim().toUpperCase();
   if (!c) return 'Da assegnare';
@@ -546,12 +555,12 @@ function ordineAttivita_(codici) {
   return codici.slice().sort(function (a, b) { return pos(a) - pos(b); });
 }
 
-function chiudiTurniScaduti() {
-  const n = chiudiTurniScadutiPer_(null);
+function chiudiEntrateScadute() {
+  const n = chiudiEntrateScadutePer_(null);
   SpreadsheetApp.getUi().alert(n === 0 ? 'Nessuna entrata da chiudere.' : 'Entrate chiuse come USCITA MANCANTE: ' + n);
 }
 
-function descriviTurno_(t) {
+function descriviPresenza_(t) {
   return {
     sede: nomeSede_(t.codice_sede), entrata: formattaOra_(t.entrata),
     data: Utilities.formatDate(t.entrata, fuso_(), 'dd/MM/yyyy'),
@@ -567,6 +576,7 @@ function configuraFogli() {
   const ss = SpreadsheetApp.getActive();
   ss.setSpreadsheetTimeZone('Europe/Rome');
   Object.keys(INTESTAZIONI).forEach(function (nome) {
+    if (nome === FOGLIO_PRESENZE) return; // sta nel file Registro Presenze
     let foglio = ss.getSheetByName(nome);
     if (!foglio) foglio = ss.insertSheet(nome);
     const intestazioni = INTESTAZIONI[nome];
@@ -575,6 +585,10 @@ function configuraFogli() {
   });
 
   const imp = ss.getSheetByName(FOGLIO_IMPOSTAZIONI);
+  // fino alla v1.3 l'impostazione si chiamava ore_max_turno
+  leggiFoglio_(FOGLIO_IMPOSTAZIONI).forEach(function (r) {
+    if (r.chiave === 'ore_max_' + 'turno') imp.getRange(r._riga, 1).setValue('ore_max_presenza');
+  });
   const esistenti = leggiFoglio_(FOGLIO_IMPOSTAZIONI).map(function (r) { return r.chiave; });
   IMPOSTAZIONI_INIZIALI.forEach(function (riga) {
     if (esistenti.indexOf(riga[0]) < 0) imp.appendRow(riga);
@@ -586,34 +600,21 @@ function configuraFogli() {
 
   // Formati di data e ora leggibili
   ss.getSheetByName(FOGLIO_TIMBRATURE).getRange('A2:A').setNumberFormat(FORMATO_DATA_ORA);
-  ss.getSheetByName(FOGLIO_TURNI).getRange('D2:E').setNumberFormat(FORMATO_DATA_ORA);
-  ss.getSheetByName(FOGLIO_TURNI).getRange('F2:F').setNumberFormat('0.00');
-  ss.getSheetByName(FOGLIO_TURNI).getRange('J2:J').setNumberFormat('0.00');
   ss.getSheetByName(FOGLIO_SEDI).getRange('C2:D').setNumberFormat('0.000000');
 
-  // Menu a tendina per i campi SÌ/NO e per lo stato del turno
+  // Menu a tendina per i campi SÌ/NO
   const siNo = SpreadsheetApp.newDataValidation().requireValueInList(['SÌ', 'NO'], true).build();
   ss.getSheetByName(FOGLIO_COLLABORATORI).getRange('D2:D').setDataValidation(siNo);
-  ss.getSheetByName(FOGLIO_TURNI).getRange('H2:H').setDataValidation(siNo);
-  const stati = SpreadsheetApp.newDataValidation()
-    .requireValueInList([STATO_APERTO, STATO_CHIUSO, STATO_USCITA_MANCANTE], true).build();
-  ss.getSheetByName(FOGLIO_TURNI).getRange('G2:G').setDataValidation(stati);
-  // Per la segreteria: cognome e nome e sede si scelgono da un elenco
-  const elencoNomi = SpreadsheetApp.newDataValidation()
-    .requireValueInRange(ss.getSheetByName(FOGLIO_COLLABORATORI).getRange('B2:B'), true).build();
-  ss.getSheetByName(FOGLIO_TURNI).getRange('B2:B').setDataValidation(elencoNomi);
-  const elencoSedi = SpreadsheetApp.newDataValidation()
-    .requireValueInRange(ss.getSheetByName(FOGLIO_SEDI).getRange('A2:A'), true).build();
-  ss.getSheetByName(FOGLIO_TURNI).getRange('C2:C').setDataValidation(elencoSedi);
-  const elencoAttivita = SpreadsheetApp.newDataValidation()
-    .requireValueInRange(ss.getSheetByName(FOGLIO_ATTIVITA).getRange('A2:A'), true).build();
-  ss.getSheetByName(FOGLIO_TURNI).getRange('K2:K').setDataValidation(elencoAttivita);
   ss.getSheetByName(FOGLIO_ATTIVITA).getRange('C2:C').setDataValidation(siNo);
+
+  // File separato Registro Presenze per la segreteria
+  preparaRegistro_();
 
   const vecchio = ss.getSheetByName('Foglio1') || ss.getSheetByName('Sheet1');
   if (vecchio && vecchio.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(vecchio);
 
-  SpreadsheetApp.getUi().alert('Fogli pronti. Ora compila Sedi e Collaboratori, poi usa i punti 2 e 3 del menu Presenze.');
+  SpreadsheetApp.getUi().alert('Fogli pronti, compreso il file "' + NOME_FILE_REGISTRO + '" per la segreteria.\n' +
+    'Ora compila Sedi e Collaboratori, poi usa i punti 2 e 3 del menu Presenze.');
 }
 
 /**
@@ -645,6 +646,7 @@ function generaCodiciCollaboratori() {
     modifiche.link_attivazione = url ? url.replace(/\/?$/, '/') + '?codice=' + codice : '(compila url_webapp in Impostazioni)';
     aggiornaRiga_(FOGLIO_COLLABORATORI, r._riga, modifiche);
   });
+  aggiornaElenchiRegistro_();
   SpreadsheetApp.getUi().alert('Codici nuovi creati: ' + nuovi + (url ? '' : '\nAttenzione: manca url_webapp in Impostazioni, i link non sono completi.'));
 }
 
@@ -669,6 +671,7 @@ function generaCodiciQr() {
     modifiche.contenuto_qr = PREFISSO_QR + ':' + codiceSede + ':' + segreto;
     aggiornaRiga_(FOGLIO_SEDI, s._riga, modifiche);
   });
+  aggiornaElenchiRegistro_();
   SpreadsheetApp.getUi().alert('Codici QR nuovi: ' + nuovi + '\nCopia il contenuto_qr di ogni sede nella pagina di stampa dei QR.');
 }
 
@@ -712,13 +715,13 @@ function chiediMese_(titolo) {
 /**
  * Calcola le ore del mese per ogni collaboratore.
  * Regole:
- *  - un turno appartiene al mese della sua entrata;
- *  - se ha entrata e uscita conta le sue ore (durata_ore, oppure uscita − entrata per i turni inseriti a mano);
- *  - ogni turno viene arrotondato al quarto d'ora più vicino (fino a 7 minuti per difetto, da 8 in su per eccesso)
- *    e il totale del mese è la somma dei turni arrotondati (ore conteggiate);
+ *  - una presenza appartiene al mese della sua entrata;
+ *  - se ha entrata e uscita conta le sue ore (durata_ore, oppure uscita − entrata per le presenze inserite a mano);
+ *  - ogni presenza viene arrotondata al quarto d'ora più vicino (fino a 7 minuti per difetto, da 8 in su per eccesso)
+ *    e il totale del mese è la somma delle presenze arrotondate (ore conteggiate);
  *  - se manca l'uscita non conta ore e viene segnalato come uscita mancante;
  *  - le ore conteggiate sono divise per attività (una colonna per attività del foglio Attivita);
- *    i turni senza attività finiscono nella colonna "Da assegnare".
+ *    le presenze senza attività finiscono nella colonna "Da assegnare".
  */
 function calcolaRiepilogo_(anno, mese) {
   const inizio = new Date(anno, mese - 1, 1).getTime();
@@ -726,16 +729,16 @@ function calcolaRiepilogo_(anno, mese) {
   const collaboratori = leggiFoglio_(FOGLIO_COLLABORATORI).filter(function (c) { return String(c.cognome_nome).trim(); });
   const perId = {};
   collaboratori.forEach(function (c) {
-    perId[c.id_collaboratore] = { cognome_nome: c.cognome_nome, attivo: siNo_(c.attivo), turni: 0, ore: 0, conteggiate: 0, mancanti: 0, manuali: 0, perAttivita: {} };
+    perId[c.id_collaboratore] = { cognome_nome: c.cognome_nome, attivo: siNo_(c.attivo), complete: 0, ore: 0, conteggiate: 0, mancanti: 0, manuali: 0, perAttivita: {} };
   });
   const dettaglio = [];
   const codiciUsati = elencoAttivita_().map(function (a) { return a.codice; });
-  leggiFoglio_(FOGLIO_TURNI).forEach(function (t) {
+  leggiFoglio_(FOGLIO_PRESENZE).forEach(function (t) {
     if (!(t.entrata instanceof Date)) return;
     const e = t.entrata.getTime();
     if (e < inizio || e >= fine) return;
     if (!perId[t.id_collaboratore]) {
-      perId[t.id_collaboratore] = { cognome_nome: t.cognome_nome || t.id_collaboratore, attivo: true, turni: 0, ore: 0, conteggiate: 0, mancanti: 0, manuali: 0, perAttivita: {} };
+      perId[t.id_collaboratore] = { cognome_nome: t.cognome_nome || t.id_collaboratore, attivo: true, complete: 0, ore: 0, conteggiate: 0, mancanti: 0, manuali: 0, perAttivita: {} };
     }
     const p = perId[t.id_collaboratore];
     let ore = null;
@@ -747,7 +750,7 @@ function calcolaRiepilogo_(anno, mese) {
     const codiceAttivita = String(t.attivita || '').toUpperCase();
     if (codiciUsati.indexOf(codiceAttivita) < 0) codiciUsati.push(codiceAttivita);
     if (ore === null) { p.mancanti++; } else {
-      p.turni++; p.ore += ore; p.conteggiate += conteggiate;
+      p.complete++; p.ore += ore; p.conteggiate += conteggiate;
       p.perAttivita[codiceAttivita] = (p.perAttivita[codiceAttivita] || 0) + conteggiate;
     }
     if (siNo_(t.manuale)) p.manuali++;
@@ -758,25 +761,25 @@ function calcolaRiepilogo_(anno, mese) {
       siNo_(t.manuale) ? 'SÌ' : 'NO', t.nota || ''
     ]);
   });
-  // Colonne per attività: quelle del foglio Attivita, poi eventuali altre trovate nei turni, poi "Da assegnare"
+  // Colonne per attività: quelle del foglio Attivita, poi eventuali altre trovate nelle presenze, poi "Da assegnare"
   const colonne = ordineAttivita_(codiciUsati.filter(function (c) {
     return c !== '' || Object.keys(perId).some(function (id) { return perId[id].perAttivita[''] > 0; });
   }));
   const righe = Object.keys(perId).map(function (id) { return perId[id]; })
-    .filter(function (p) { return p.attivo || p.turni > 0 || p.mancanti > 0; })
+    .filter(function (p) { return p.attivo || p.complete > 0 || p.mancanti > 0; })
     .sort(function (a, b) { return String(a.cognome_nome).localeCompare(String(b.cognome_nome), 'it'); })
     .map(function (p) {
-      return [p.cognome_nome, p.turni]
+      return [p.cognome_nome, p.complete]
         .concat(colonne.map(function (c) { return arrotonda2_(p.perAttivita[c] || 0); }))
         .concat([arrotonda2_(p.conteggiate), oreMinuti_(p.conteggiate), arrotonda2_(p.ore), oreMinuti_(p.ore), p.mancanti, p.manuali]);
     });
   dettaglio.sort(function (a, b) {
     return String(a[0]).localeCompare(String(b[0]), 'it') || (a[3].getTime() - b[3].getTime());
   });
-  const intestazioni = ['Cognome e nome', 'Turni con entrata e uscita']
+  const intestazioni = ['Cognome e nome', 'Presenze con entrata e uscita']
     .concat(colonne.map(function (c) { return 'Ore ' + nomeAttivita_(c) + ' (decimali)'; }))
     .concat(['Totale ore conteggiate (decimali)', 'Totale ore conteggiate (ore e minuti)', 'Ore effettive (decimali)',
-      'Ore effettive (ore e minuti)', 'Turni con uscita mancante', 'Turni inseriti a mano']);
+      'Ore effettive (ore e minuti)', 'Presenze con uscita mancante', 'Presenze inserite a mano']);
   return { intestazioni: intestazioni, colonneAttivita: colonne.length, righe: righe, dettaglio: dettaglio };
 }
 
@@ -824,7 +827,7 @@ function foglioPulito_(ss, nome) {
 
 /**
  * Crea il riepilogo, lo esporta in Excel (.xlsx) e lo invia per email.
- * L'Excel contiene due fogli: il riepilogo per collaboratore e il dettaglio dei turni.
+ * L'Excel contiene due fogli: il riepilogo per collaboratore e il dettaglio delle presenze.
  */
 function inviaRiepilogo_(anno, mese) {
   const ss = SpreadsheetApp.getActive();
@@ -850,8 +853,8 @@ function inviaRiepilogo_(anno, mese) {
     subject: 'Presenze GAT – ore lavorate ' + etichetta,
     body: 'In allegato il riepilogo delle ore lavorate nel mese ' + etichetta + '.\n\n' +
       'Foglio "Riepilogo": ore totali per collaboratore.\n' +
-      'Foglio "Dettaglio": ogni turno con entrata, uscita e durata.\n\n' +
-      'I turni con uscita mancante non sono conteggiati: completali nel foglio Turni e rigenera il riepilogo.',
+      'Foglio "Dettaglio": ogni presenza con entrata, uscita e durata.\n\n' +
+      'Le presenze con uscita mancante non sono conteggiate: completale nel file Registro Presenze e rigenera il riepilogo.',
     attachments: [excel]
   });
   return destinatario;
@@ -873,17 +876,114 @@ function controlloFineMese() {
   const oggi = new Date();
   const domani = new Date(oggi.getTime() + 24 * 3600000);
   if (Number(Utilities.formatDate(domani, fuso_(), 'd')) !== 1) return;
-  chiudiTurniScadutiPer_(null);
+  chiudiEntrateScadutePer_(null);
   inviaRiepilogo_(Number(Utilities.formatDate(oggi, fuso_(), 'yyyy')), Number(Utilities.formatDate(oggi, fuso_(), 'M')));
+}
+
+// ---------------------------------------------------------------------------
+// File Registro Presenze (per la segreteria)
+// ---------------------------------------------------------------------------
+
+/**
+ * Crea il file Registro Presenze se manca e lo prepara:
+ *  1. crea il file con la scheda "Entrate e uscite" e ne salva l'identificativo in Impostazioni;
+ *  2. sposta lì le righe della vecchia scheda Turni (versioni fino alla 1.3) e la elimina;
+ *  3. imposta i formati di data e ora e i menu a tendina;
+ *  4. installa l'attivatore che ricalcola le ore quando la segreteria modifica una riga.
+ */
+function preparaRegistro_() {
+  const ss = SpreadsheetApp.getActive();
+  const intestazioni = INTESTAZIONI[FOGLIO_PRESENZE];
+  let registro = registro_();
+  if (!registro) {
+    registro = SpreadsheetApp.create(NOME_FILE_REGISTRO);
+    registro.setSpreadsheetTimeZone('Europe/Rome');
+    registro.getSheets()[0].setName(FOGLIO_PRESENZE);
+    const riga = leggiFoglio_(FOGLIO_IMPOSTAZIONI).filter(function (r) { return r.chiave === 'id_registro_presenze'; })[0];
+    aggiornaRiga_(FOGLIO_IMPOSTAZIONI, riga._riga, { valore: registro.getId() });
+    registroAperto_ = registro;
+  }
+  const foglio = registro.getSheetByName(FOGLIO_PRESENZE) || registro.insertSheet(FOGLIO_PRESENZE);
+  foglio.getRange(1, 1, 1, intestazioni.length).setValues([intestazioni]).setFontWeight('bold');
+  foglio.setFrozenRows(1);
+
+  // Righe della vecchia scheda Turni (fino alla v1.3): si copiano nel Registro e la scheda si elimina
+  const vecchio = ss.getSheetByName(FOGLIO_VECCHIO_V13);
+  if (vecchio) {
+    const valori = vecchio.getDataRange().getValues();
+    const intVecchie = (valori[0] || []).map(String);
+    const righe = valori.slice(1)
+      .filter(function (r) { return r.some(function (v) { return v !== ''; }); })
+      .map(function (r) { return intestazioni.map(function (h) { const j = intVecchie.indexOf(h); return j < 0 ? '' : r[j]; }); });
+    if (righe.length) foglio.getRange(foglio.getLastRow() + 1, 1, righe.length, intestazioni.length).setValues(righe);
+    ss.deleteSheet(vecchio);
+  }
+
+  foglio.getRange('D2:E').setNumberFormat(FORMATO_DATA_ORA);
+  foglio.getRange('F2:F').setNumberFormat('0.00');
+  foglio.getRange('J2:J').setNumberFormat('0.00');
+  aggiornaElenchiRegistro_();
+
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'quandoModificato') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('quandoModificato').forSpreadsheet(registro.getId()).onEdit().create();
+  return registro;
+}
+
+/**
+ * Menu a tendina della scheda "Entrate e uscite": cognome e nome, sede, attività, stato, SÌ/NO.
+ * Gli elenchi sono copiati dai fogli Collaboratori, Sedi e Attivita: dopo aver aggiunto
+ * una persona, una sede o un'attività usa il menu "Aggiorna gli elenchi del Registro Presenze".
+ */
+function aggiornaElenchiRegistro_() {
+  const foglio = foglio_(FOGLIO_PRESENZE);
+  if (!foglio) return;
+  const elenco = function (valori) {
+    return SpreadsheetApp.newDataValidation().requireValueInList(valori.length ? valori : ['-'], true).build();
+  };
+  const nomi = leggiFoglio_(FOGLIO_COLLABORATORI).map(function (c) { return String(c.cognome_nome).trim(); }).filter(String);
+  const sedi = leggiFoglio_(FOGLIO_SEDI).map(function (s) { return String(s.codice_sede).trim(); }).filter(String);
+  const attivita = elencoAttivita_().map(function (a) { return a.codice; });
+  foglio.getRange('B2:B').setDataValidation(elenco(nomi));
+  foglio.getRange('C2:C').setDataValidation(elenco(sedi));
+  foglio.getRange('G2:G').setDataValidation(elenco([STATO_APERTO, STATO_CHIUSO, STATO_USCITA_MANCANTE]));
+  foglio.getRange('H2:H').setDataValidation(elenco(['SÌ', 'NO']));
+  foglio.getRange('K2:K').setDataValidation(elenco(attivita));
+}
+
+function aggiornaElenchiRegistro() {
+  aggiornaElenchiRegistro_();
+  SpreadsheetApp.getUi().alert('Elenchi del Registro Presenze aggiornati (collaboratori, sedi, attività).');
 }
 
 // ---------------------------------------------------------------------------
 // Utilità per leggere e scrivere i fogli
 // ---------------------------------------------------------------------------
 
+/**
+ * Restituisce la scheda con quel nome: "Entrate e uscite" sta nel file Registro Presenze,
+ * tutte le altre nel Foglio Presenze GAT.
+ */
+function foglio_(nome) {
+  if (nome !== FOGLIO_PRESENZE) return SpreadsheetApp.getActive().getSheetByName(nome);
+  const registro = registro_();
+  return registro ? registro.getSheetByName(FOGLIO_PRESENZE) : null;
+}
+
+let registroAperto_ = null;
+/** Il file Registro Presenze (identificativo in Impostazioni → id_registro_presenze), oppure null. */
+function registro_() {
+  if (registroAperto_) return registroAperto_;
+  const id = String(impostazione_('id_registro_presenze') || '').trim();
+  if (!id) return null;
+  registroAperto_ = SpreadsheetApp.openById(id);
+  return registroAperto_;
+}
+
 /** Legge un foglio e restituisce un oggetto per riga, con i nomi delle colonne e il numero di riga (_riga). */
 function leggiFoglio_(nome) {
-  const foglio = SpreadsheetApp.getActive().getSheetByName(nome);
+  const foglio = foglio_(nome);
   if (!foglio) return [];
   const valori = foglio.getDataRange().getValues();
   if (valori.length < 2) return [];
@@ -902,13 +1002,13 @@ function leggiFoglio_(nome) {
 }
 
 function aggiungiRiga_(nome, oggetto) {
-  const foglio = SpreadsheetApp.getActive().getSheetByName(nome);
+  const foglio = foglio_(nome);
   const intestazioni = INTESTAZIONI[nome];
   foglio.appendRow(intestazioni.map(function (h) { return oggetto[h] === undefined ? '' : oggetto[h]; }));
 }
 
 function aggiornaRiga_(nome, numeroRiga, modifiche) {
-  const foglio = SpreadsheetApp.getActive().getSheetByName(nome);
+  const foglio = foglio_(nome);
   const intestazioni = INTESTAZIONI[nome];
   Object.keys(modifiche).forEach(function (campo) {
     const col = intestazioni.indexOf(campo);
