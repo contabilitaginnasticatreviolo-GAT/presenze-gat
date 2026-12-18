@@ -173,7 +173,7 @@ function codiceRifiutato(messaggio) {
 // Timbratura
 // ---------------------------------------------------------------------------
 async function timbra(tipo) {
-  // Chi allena più attività sceglie, prima di inquadrare il QR, quella che sta per allenare
+  // Chi ha più attività sceglie, prima di inquadrare il QR, quella che sta per svolgere
   let attivita = '';
   if (tipo === 'ENTRATA' && attivitaDisponibili.length > 1) {
     attivita = await scegliAttivita();
